@@ -1,0 +1,37 @@
+cff-version: 1.2.0
+message: "이 저장소를 이용하거나 인용할 때 아래 정보를 사용해 주세요."
+title: "재혼 황후 · 서사 분석 (회차별 댓글수 · 초점화자)"
+abstract: >-
+  웹툰 《재혼 황후》 337개 회차를 대상으로 한 회차별 댓글수 분석(분포·추이·구간 분류·
+  이상치·변화점 탐지 기반 시기 구분)과 장면별 초점화자 분석(빈도·시퀀스·시기별 시점
+  비중)의 재현 코드와 데이터.
+authors:
+  - family-names: "임"
+    given-names: "진하"
+    affiliation: "서울대학교 (강사)"
+  - family-names: "유"
+    given-names: "건수"
+    affiliation: "서울대학교 (박사과정)"
+version: "1.0.0"
+date-released: "2026-09-23"
+license: CC-BY-NC-4.0
+keywords:
+  - 재혼 황후
+  - 웹툰
+  - 서사 분석
+  - 초점화자
+  - 댓글수
+  - 변화점 탐지
+  - PELT
+# 저장소를 업로드한 뒤 실제 URL로 채우세요.
+# url: "https://github.com/<사용자>/<저장소>"
+#
+# 관련 논문이 출판되면 아래 preferred-citation 블록의 주석을 풀고 채우세요.
+# preferred-citation:
+#   type: article
+#   title: "<논문 제목>"
+#   authors:
+#     - family-names: "<성>"
+#       given-names: "<이름>"
+#   journal: "<학술지명>"
+#   year: 2026
