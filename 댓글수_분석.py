@@ -3,7 +3,7 @@
 
 실행:  python 댓글수_분석.py
 입력:  data/재혼황후_회차별_원자료.csv
-출력:  outputs/그래프01~06_*.png, 표와 통계는 화면에 출력
+출력:  outputs/그래프01~06_*.png, 보고서_구성요소_인터랙티브/(그래프 HTML 6개·표 HTML 8개), 표와 통계는 화면에 출력
 """
 
 
@@ -21,9 +21,10 @@
 # 7. 변화점 탐지(PELT · 동적계획법)에 의한 추이 기반 6단계 시기 구분 (이상치 포함/제외)
 # 8. 시기 × 댓글수 구간 교차표
 # 9. 이상치 포함/제외 두 버전의 일치도 확인
+# 10. 보고서용 인터랙티브 그래프·표(HTML) 생성
 #
-# **의존 라이브러리**: `pandas`, `numpy`, `matplotlib`, `scipy`, `ruptures`
-# (설치: `pip install pandas numpy matplotlib scipy ruptures` — requirements.txt 참고)
+# **의존 라이브러리**: `pandas`, `numpy`, `matplotlib`, `scipy`, `ruptures`, `plotly`(인터랙티브 그래프)
+# (설치: `pip install pandas numpy matplotlib scipy ruptures plotly` — requirements.txt 참고)
 #
 # **데이터**: `data/재혼황후_회차별_원자료.csv` 하나만 사용한다. 이 원자료는
 # `회차 · 제목 · 일자 · 나비에 · 하인리 · 소비에슈 · 라스타 · 기타 · 댓글수(…)` 열로 구성되며,
@@ -375,6 +376,230 @@ print("평균이 큰 순서의 시기 번호(제외):", [int(i)+1 for i in np.ar
 print("\n두 독립 탐지가 공통으로 잡는 구조적 경계(±5회차):",
       sorted({i for i in b_incl for j in b_excl if abs(i-j) <= 5}),
       "→ 최대 하락 지점(214/215)이 이상치와 무관하게 재현됨")
+
+
+# ## 10. 보고서용 인터랙티브 그래프·표 (HTML)
+#
+# 위에서 계산한 값으로 `보고서_구성요소_인터랙티브/` 아래에 그래프 6개(plotly, 확대·이동·마우스오버)와
+# 표 8개(HTML)를 만든다. 그래프 HTML에는 plotly 라이브러리가 들어 있어 인터넷 없이 열린다.
+# plotly가 설치돼 있지 않으면 그래프는 건너뛰고 표만 만든다.
+
+
+import html as _html
+import re
+try:
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+except ImportError:
+    go = None
+    print("[알림] plotly가 없어 인터랙티브 그래프는 건너뜁니다 (설치: pip install plotly). 표는 만듭니다.")
+
+REPORT_DIR = os.path.join(BASE, "보고서_구성요소_인터랙티브")
+GRAPH_DIR  = os.path.join(REPORT_DIR, "그래프_인터랙티브")
+TABLE_DIR  = os.path.join(REPORT_DIR, "표_HTML")
+for d in (GRAPH_DIR, TABLE_DIR): os.makedirs(d, exist_ok=True)
+
+_m = re.search(r"(\d{2})(\d{2})(\d{2})", ccol)                 # '댓글수(260827)' → '26.08.27'
+SNAP = ".".join(_m.groups()) if _m else ""
+STAGE_RANGES = [(a, b) for a, b, _ in STAGES]
+
+# ── 그래프 (plotly) ──────────────────────────────────────────────
+PLOTLY_CONFIG = {"displaylogo": False, "modeBarButtonsToRemove": ["lasso2d", "select2d"], "responsive": True}
+FONT = "Noto Sans CJK KR, system-ui, sans-serif"
+
+def _base_layout(title, height, margin):
+    return dict(title=dict(text=title, x=0.5, font=dict(size=17, color=INK)),
+                font=dict(family=FONT, color=INK), margin=margin,
+                paper_bgcolor="#fcfcfb", plot_bgcolor="#fcfcfb", height=height)
+
+def _save_fig(fig, name, height):
+    path = os.path.join(GRAPH_DIR, name)
+    fig.write_html(path, include_plotlyjs=True, full_html=True, config=PLOTLY_CONFIG, default_height=f"{height}px")
+    print("저장:", path)
+
+if go is not None:
+    TS = dict(showgrid=False, linecolor=GRID, rangeslider=dict(visible=True, thickness=0.07), title=dict(text="회차"))
+    M1 = dict(t=64, b=54, l=64, r=28)
+
+    # 그래프01 막대
+    fig = go.Figure(go.Bar(x=ep, y=c, name="댓글수", marker_color=BLUE,
+                           hovertemplate="%{x}화<br>댓글수 %{y:,}<extra></extra>"))
+    for yv, color, dash, text, ya in [(HI, RED, "dash", f"IQR 상단 {HI:.0f}", "bottom"),
+                                      (median, GRAY, "dot", f"중앙값 {median:.0f}", "top")]:
+        fig.add_shape(type="line", x0=0, x1=1, xref="x domain", y0=yv, y1=yv, yref="y",
+                      line=dict(color=color, dash=dash, width=1))
+        fig.add_annotation(x=1, xref="x domain", xanchor="right", y=yv, yref="y", yanchor=ya,
+                           showarrow=False, text=text)
+    fig.update_layout(**_base_layout(f"회차별 댓글수 · 막대그래프 (집계 {SNAP})", 460, M1), hovermode="x unified",
+                      xaxis=TS, yaxis=dict(gridcolor=GRID, title=dict(text="댓글수")))
+    _save_fig(fig, "그래프01_막대그래프.html", 460)
+
+    # 그래프02 꺾은선 + 11화 이동평균
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=ep, y=c, mode="lines", name="댓글수", line=dict(color=BLUE, width=1.2),
+                             hovertemplate="%{x}화<br>댓글수 %{y:,}<extra></extra>"))
+    fig.add_trace(go.Scatter(x=ep, y=df["댓글수"].rolling(11, center=True, min_periods=1).mean(), mode="lines",
+                             name="11화 이동평균", line=dict(color=RED, width=2),
+                             hovertemplate="%{x}화<br>이동평균 %{y:.0f}<extra></extra>"))
+    fig.update_layout(**_base_layout(f"회차별 댓글수 · 꺾은선그래프 (집계 {SNAP})", 460, M1), hovermode="x unified",
+                      xaxis=TS, yaxis=dict(gridcolor=GRID, title=dict(text="댓글수")))
+    _save_fig(fig, "그래프02_꺾은선그래프.html", 460)
+
+    # 그래프03 구간 분류 비교
+    fig = make_subplots(rows=1, cols=2, horizontal_spacing=0.10,
+                        subplot_titles=[f"전체 {N}회차", f"이상치 제외 후 (경계 {HI:.0f})"])
+    for col, data, name, color in [(1, bin_counts, "전체", BLUE), (2, bin_counts2, "제외", GREEN)]:
+        fig.add_trace(go.Bar(x=list(data.index), y=[int(v) for v in data.values], name=name, marker_color=color,
+                             text=[str(int(v)) for v in data.values], textposition="outside",
+                             hovertemplate="%{x}<br>%{y}개<extra></extra>"), row=1, col=col)
+        fig.update_xaxes(tickangle=25, showgrid=False, row=1, col=col)
+        fig.update_yaxes(gridcolor=GRID, title_text="회차 수", row=1, col=col)
+    fig.update_layout(**_base_layout("댓글수 구간 분류 · 전체 vs 이상치 제외", 480, dict(t=80, b=90, l=50, r=28)),
+                      showlegend=False)
+    _save_fig(fig, "그래프03_구간분류_비교.html", 480)
+
+    # 그래프04·05 6단계 시기 구분
+    def plotly_segmented(exclude, ymax, name, title):
+        yy = df["댓글수"].values.astype(float).copy()
+        if exclude: yy = np.where(df["이상치"].values, np.nan, yy)
+        roll = pd.Series(yy).rolling(7, center=True, min_periods=1).mean()
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=ep, y=yy, mode="lines", connectgaps=False,
+                                 name="댓글수 (이상치 제외)" if exclude else "댓글수",
+                                 line=dict(color="#9aabbb", width=0.8),
+                                 hovertemplate="%{x}화<br>댓글수 %{y:,}<extra></extra>"))
+        fig.add_trace(go.Scatter(x=ep, y=roll, mode="lines", name="7화 이동평균", line=dict(color=BLUE, width=1.5),
+                                 hovertemplate="%{x}화<br>이동평균 %{y:.0f}<extra></extra>"))
+        for i, (a, b, nm) in enumerate(STAGES):
+            sub = df[(df["회차"] >= a) & (df["회차"] <= b)]
+            m = (sub[~sub["이상치"]] if exclude else sub)["댓글수"].mean()
+            fig.add_shape(type="rect", x0=a-0.5, x1=b+0.5, y0=0, y1=1, xref="x", yref="y domain",
+                          fillcolor=BAND[i], opacity=1, layer="below", line_width=0)
+            fig.add_shape(type="line", x0=a, x1=b, y0=m, y1=m, line=dict(color=RED, width=2.5), layer="above")
+            if i > 0:
+                fig.add_shape(type="line", x0=a-0.5, x1=a-0.5, y0=0, y1=1, xref="x", yref="y domain",
+                              line=dict(color="#666", dash="dash", width=1))
+            fig.add_annotation(x=(a+b)/2, y=ymax*0.97, yanchor="top", showarrow=False, align="center",
+                               text=f"<b>{nm}</b><br>{a}–{b}화<br>평균 {m:.0f}",
+                               bgcolor="rgba(255,255,255,0.82)", bordercolor="#ccc", borderwidth=1,
+                               font=dict(size=10, color=INK))
+        fig.update_layout(**_base_layout(title, 500, M1), hovermode="x unified",
+                          xaxis=dict(showgrid=False, linecolor=GRID, title=dict(text="회차"), range=[0, 340]),
+                          yaxis=dict(gridcolor=GRID, title=dict(text="댓글수"), range=[0, ymax]),
+                          legend=dict(orientation="h", y=1.02, x=0))
+        _save_fig(fig, name, 500)
+
+    plotly_segmented(False, 7200, "그래프04_6단계_이상치포함.html",
+                     "추이 기반 6단계 시기 구분 · 이상치 포함 (붉은선=구간 평균)")
+    plotly_segmented(True, 2400, "그래프05_6단계_이상치제외.html",
+                     f"추이 기반 6단계 시기 구분 · 이상치 제외 (상단 {n_out}개 제외)")
+
+    # 그래프06 시기 × 구간 분포 (누적 막대: 회차 수 / 100%)
+    fig = make_subplots(rows=1, cols=2, horizontal_spacing=0.10, subplot_titles=["회차 수", "비율 (100% 기준)"])
+    for i, l in enumerate(BIN_NAMES):
+        lab = l.replace(" (", "(")
+        fig.add_trace(go.Bar(x=short, y=[int(v) for v in cross[l].values], name=lab, legendgroup=lab,
+                             marker_color=BCOL[i], hovertemplate=f"%{{x}}<br>{lab} %{{y}}개<extra></extra>"), row=1, col=1)
+        fig.add_trace(go.Bar(x=short, y=[round(float(v), 1) for v in pct[l].values], name=lab, legendgroup=lab,
+                             showlegend=False, marker_color=BCOL[i],
+                             hovertemplate=f"%{{x}}<br>{lab} %{{y:.1f}}%<extra></extra>"), row=1, col=2)
+    for col in (1, 2):
+        fig.update_xaxes(tickangle=18, showgrid=False, row=1, col=col)
+        fig.update_yaxes(gridcolor=GRID, row=1, col=col)
+    fig.update_layout(**_base_layout("시기 × 댓글수 구간 분포", 500, dict(t=80, b=80, l=50, r=28)),
+                      barmode="stack", legend=dict(orientation="h", y=-0.18, x=0))
+    _save_fig(fig, "그래프06_시기별_구간분포.html", 500)
+
+# ── 표 (HTML) ───────────────────────────────────────────────────
+TABLE_CSS = """:root{--ink:#0b0b0b;--sub:#52514e;--muted:#898781;--line:#e6e5df;--surface:#fcfcfb;--blue:#2a78d6;--green:#1baf7a;--red:#e34948}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f3ef;color:var(--ink);font-family:'Noto Sans CJK KR',system-ui,sans-serif;line-height:1.7}
+.wrap{max-width:1040px;margin:0 auto;padding:32px 24px 60px}
+h1{font-size:20px;margin:0 0 4px} .meta{color:var(--muted);font-size:12.5px;margin-bottom:20px}
+img{width:100%;border:1px solid var(--line);border-radius:10px;background:#fff}
+table{border-collapse:collapse;width:100%;margin:6px 0;font-size:14px;background:var(--surface)}
+th,td{border:1px solid var(--line);padding:7px 11px;text-align:left}
+th{background:#efeee9;font-weight:600}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.barcell{width:290px} .bar{display:inline-block;height:12px;background:var(--blue);border-radius:3px}
+.cards{display:flex;flex-wrap:wrap;gap:12px;margin:6px 0}
+.card{flex:1;min-width:120px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card .k{font-size:12px;color:var(--muted)} .card .v{font-size:22px;font-weight:700;margin-top:3px}
+.two{display:flex;gap:20px;flex-wrap:wrap}.two>div{flex:1;min-width:280px}
+.small{font-size:13px;color:var(--sub)} h3{font-size:14px;color:var(--sub);margin:14px 0 6px}
+.tag{display:inline-block;background:var(--red);color:#fff;border-radius:5px;padding:1px 7px;font-size:12px}
+.tag.g{background:var(--green)}
+"""
+E = _html.escape
+
+def _save_table(name, title, body):
+    page = (f"<!doctype html><html lang='ko'><head><meta charset='utf-8'>"
+            f"<meta name='viewport' content='width=device-width,initial-scale=1'><title>{E(title)}</title>"
+            f"<style>\n{TABLE_CSS}</style></head><body><div class='wrap'><h1>{E(title)}</h1>"
+            f"<div class='meta'>재혼 황후 댓글수 분석 · 집계 {SNAP}</div>{body}</div></body></html>")
+    path = os.path.join(TABLE_DIR, name)
+    with open(path, "w", encoding="utf-8") as f: f.write(page)
+    print("저장:", path)
+
+def _table(headers, rows, num_cols=()):
+    th = "".join(f"<th class='num'>{E(h)}</th>" if i in num_cols else f"<th>{E(h)}</th>" for i, h in enumerate(headers))
+    tr = "".join("<tr>" + "".join(f"<td class='num'>{v}</td>" if i in num_cols else f"<td>{v}</td>"
+                                  for i, v in enumerate(r)) + "</tr>" for r in rows)
+    return f"<table><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table>"
+
+def _bin_rows(counts):
+    tot = counts.sum()
+    return [(E(k), int(v), f"{v/tot*100:.1f}%",
+             f"<span class='bar' style='width:{v/tot*260:.1f}px'></span>") for k, v in counts.items()]
+
+def _bin_table(counts):
+    t = _table(["구간", "회차 수", "비율", "분포"], _bin_rows(counts), num_cols=(1, 2))
+    return t.replace("<td><span class='bar'", "<td class='barcell'><span class='bar'")
+
+# 표01 요약 통계
+cards = [("회차 수", f"{N}"), ("평균 댓글수", f"{c.mean():.0f}"), ("중앙값", f"{np.median(c):.0f}"),
+         ("최소 ~ 최대", f"{int(c.min()):,} ~ {int(c.max()):,}"), ("표준편차(표본)", f"{c.std(ddof=1):.0f}"),
+         ("사분위(Q1~Q3)", f"{q1:.0f}~{q3:.0f}")]
+_save_table("표01_요약통계.html", "표 · 요약 통계",
+            "<div class='cards'>" + "".join(f"<div class='card'><div class='k'>{E(k)}</div><div class='v'>{E(v)}</div></div>"
+                                            for k, v in cards) + "</div>")
+# 표02·03 구간 분류
+_save_table("표02_댓글수구간분류_전체.html", f"표 · 댓글수 구간 분류(전체 {N}회차)", _bin_table(bin_counts))
+_save_table("표03_이상치제외_재분류.html", "표 · 이상치 제외 후 재분류",
+            f"<p class='small'>IQR 상단 경계 Q3+1.5×IQR = <b>{HI:.0f}</b> 초과 {n_out}개 회차 제외.</p>" + _bin_table(bin_counts2))
+# 표04 전체 최대·최소
+def _ep_rows(d, cols):
+    return [tuple(f"{int(r['회차'])}화" if k == "회차" else (f"{int(r[k]):,}" if k == "댓글수" else
+                  (f"{r[k]:.0f}" if k == "국소중앙값" else f"<b>{r[k]:.2f}×</b>")) for k in cols)
+            for _, r in d.iterrows()]
+two = lambda l, r: f"<div class='two'><div>{l}</div><div>{r}</div></div>"
+_save_table("표04_전체최대최소.html", "표 · 전체 최대·최소 댓글수", two(
+    "<h3><span class='tag'>최대 5</span></h3>" + _table(["회차", "댓글수"], _ep_rows(df.nlargest(5, "댓글수"), ["회차", "댓글수"]), (0, 1)),
+    "<h3><span class='tag g'>최소 5</span></h3>" + _table(["회차", "댓글수"], _ep_rows(df.nsmallest(5, "댓글수"), ["회차", "댓글수"]), (0, 1))))
+# 표05 국소 이상치
+LC = ["회차", "댓글수", "국소중앙값", "배율"]
+_save_table("표05_국소이상치_급등급락.html", "표 · 국소 이상치(앞뒤 10화 대비, 1부·2부 따로, 상위 12)",
+            f"<p class='small'>각 회차를 같은 부(1부 1–{PART2_START-1}화 / 2부 {PART2_START}–{N}화) 안의 앞뒤 10화 중앙값과 비교했다. "
+            f"국소 급등 {len(spikes)}개, 국소 급락 {len(dips)}개.</p>" + two(
+    "<h3><span class='tag'>국소 급등 ≥2.0×</span></h3>" + _table(LC, _ep_rows(spikes.head(12), LC), (0, 1, 2, 3)),
+    "<h3><span class='tag g'>국소 급락 ≤0.5×</span></h3>" + _table(LC, _ep_rows(dips.head(12), LC), (0, 1, 2, 3))))
+# 표06 6단계 시기 통계
+rows6 = [(E(r["시기"]), f"{r['회차']}화", int(r["n"]), f"{r['평균(포함)']:.0f}", f"{r['중앙값(포함)']:.0f}",
+          f"{r['평균(제외)']:.0f}", int(r["이상치"])) for _, r in stage_stats.iterrows()]
+_save_table("표06_6단계_시기통계.html", "표 · 추이 기반 6단계 시기 통계",
+            _table(["시기", "회차", "회차 수", "평균(전체)", "중앙값", "평균(제외)", "이상치"], rows6, (1, 2, 3, 4, 5, 6)))
+# 표07 시기 × 구간 교차표
+rows7 = [(E(nm),) + tuple(int(v) for v in cross.loc[nm].values) + (f"<b>{int(cross.loc[nm].sum())}</b>",)
+         for _, _, nm in STAGES]
+_save_table("표07_시기x댓글수구간_교차표.html", "표 · 시기 × 댓글수 구간 교차표(회차 수)",
+            _table(["시기"] + [b.replace(" (", "(") for b in BIN_NAMES] + ["합계"], rows7, tuple(range(1, 7))))
+# 표08 변화점 경계 대조표
+rows8 = [tuple(f"{v}화" if isinstance(v, (int, np.integer)) else E(str(v)) for v in r) for r in boundary_check.itertuples(index=False)]
+_save_table("표08_변화점_경계대조표.html", "표 · 변화점 탐지 경계 대조표",
+            "<p class='small'>최종 6단계 경계(각 구간의 끝 회차)마다, 네 가지 탐지 결과에서 ±5회차 안에 있는 가장 가까운 경계를 적었다(없으면 —). "
+            f"Dynp는 구간 수 K=6 고정, PELT는 BIC형 벌점(이상치 포함 {pen_incl:,.0f}로 {len(p_incl)+1}구간, "
+            f"이상치 제외 {pen_excl:,.0f}로 {len(p_excl)+1}구간)이다.</p>"
+            + _table(list(boundary_check.columns), rows8, tuple(range(5))))
 
 
 # ---

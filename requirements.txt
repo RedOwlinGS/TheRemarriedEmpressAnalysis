@@ -3,3 +3,4 @@ numpy>=1.23
 matplotlib>=3.7
 scipy>=1.9
 ruptures>=1.1.7
+plotly>=5.24
