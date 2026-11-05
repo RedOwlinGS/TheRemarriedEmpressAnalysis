@@ -3,7 +3,8 @@
 
 실행:  python 초점화자_분석.py
 입력:  data/재혼황후_회차별_원자료.csv
-출력:  data/장면_초점화자_정제.csv, outputs/초점화자01~06_*.png, 표는 화면에 출력
+출력:  data/장면_초점화자_정제.csv, outputs/초점화자01~06_*.png,
+       보고서_구성요소_인터랙티브/(초점화자 그래프 HTML 6개·표 HTML 4개), 표는 화면에 출력
 """
 
 
@@ -18,6 +19,7 @@
 # 3. 장면 진행에 따른 초점화자 변화 (시퀀스 스트립: 균등 / 가중)
 # 4. 장면(사건) 기준 시퀀스 (같은 사건=같은 색; 전체 / 구간 분할)
 # 5. 서사 시기(1·2·3기)별 초점화자 비중 비교 (분량 가중)
+# 6. 보고서용 인터랙티브 그래프·표(HTML) 생성
 #
 # **데이터** — `data/재혼황후_회차별_원자료.csv` 하나만 사용한다. 이 원자료는 `회차 · 제목 · 일자 · 나비에 · 하인리 · 소비에슈 · 라스타 · 기타 · 댓글수(…)` 열로 구성되며, 이 분석은 `회차` 와 인물 5개 열만 읽는다.
 #
@@ -169,7 +171,7 @@ def validate_scenes(sc):
     return issues
 
 scenes = parse_scenes(RAW_CSV)
-validate_scenes(scenes)
+ISSUES = validate_scenes(scenes)
 scenes.to_csv(SCENES_CSV, index=False, encoding="utf-8-sig")
 print("정제 CSV 저장:", SCENES_CSV)
 print(f"총 장면 {len(scenes)}개 · 회차 {scenes['회차'].nunique()}개")
@@ -389,3 +391,220 @@ ax.set_title("시기별 초점화자 비율 · 분량 가중 (소비에슈·라�
 ax.legend(); ax.grid(axis="y", color=GRID)
 for s in ["top","right"]: ax.spines[s].set_visible(False)
 fig.tight_layout(); fig.savefig(f"{OUTDIR}/초점화자06_시기별비중.png", dpi=130, bbox_inches="tight"); plt.close(fig); print("저장:", f"{OUTDIR}/초점화자06_시기별비중.png")
+
+
+# ## 7. 보고서용 인터랙티브 그래프·표 (HTML)
+#
+# 위에서 계산한 값으로 `보고서_구성요소_인터랙티브/` 아래에 초점화자 그래프 6개(plotly, 확대·이동·마우스오버)와
+# 표 4개(HTML)를 만든다. 그래프 HTML에는 plotly 라이브러리가 들어 있어 인터넷 없이 열린다.
+# plotly가 설치돼 있지 않으면 그래프는 건너뛰고 표만 만든다.
+
+
+import html as _html
+try:
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+except ImportError:
+    go = None
+    print("[알림] plotly가 없어 인터랙티브 그래프는 건너뜁니다 (설치: pip install plotly). 표는 만듭니다.")
+
+REPORT_DIR = os.path.join(BASE, "보고서_구성요소_인터랙티브")
+GRAPH_DIR  = os.path.join(REPORT_DIR, "그래프_인터랙티브")
+TABLE_DIR  = os.path.join(REPORT_DIR, "표_HTML")
+for d in (GRAPH_DIR, TABLE_DIR): os.makedirs(d, exist_ok=True)
+
+PLOTLY_CONFIG = {"displaylogo": False, "modeBarButtonsToRemove": ["lasso2d", "select2d"], "responsive": True}
+FONT = "Noto Sans CJK KR, system-ui, sans-serif"
+seq = scenes.sort_values("전역순서").reset_index(drop=True)
+SEQ_HOVER = "%{customdata[0]}화 %{customdata[1]}번째 장면<br>초점화자 %{customdata[2]}<br>%{customdata[3]}<extra></extra>"
+
+def _base_layout(title, height, margin):
+    return dict(title=dict(text=title, x=0.5, font=dict(size=17, color=INK)),
+                font=dict(family=FONT, color=INK), margin=margin,
+                paper_bgcolor="#fcfcfb", plot_bgcolor="#fcfcfb", height=height)
+
+def _save_fig(fig, name, height):
+    path = os.path.join(GRAPH_DIR, name)
+    fig.write_html(path, include_plotlyjs=True, full_html=True, config=PLOTLY_CONFIG, default_height=f"{height}px")
+    print("저장:", path)
+
+def _who(r):
+    """마우스오버용 초점화자 표기: 기타는 세부인물을 함께 적는다."""
+    return f"기타({r['세부인물']})" if r["초점화자"] == "기타" else r["초점화자"]
+
+def _custom(df_):
+    return np.stack([df_["회차"].astype(str), df_["회차내순서"].astype(str),
+                     df_.apply(_who, axis=1), df_["장면이름"].map(_html.escape)], axis=-1)
+
+if go is not None:
+    # 초점화자01 원그래프 (균등 / 분량 가중) — 작은 조각은 범례와 마우스오버로 확인
+    fig = make_subplots(rows=1, cols=2, specs=[[{"type": "domain"}, {"type": "domain"}]],
+                        subplot_titles=["균등 (장면 1개=1)", "분량 가중 (1/회차 장면수)"], horizontal_spacing=0.04)
+    for col, wtd in [(1, False), (2, True)]:
+        labels, values, colors = pie_data(wtd)
+        tot = sum(values)
+        text = [f"{v/tot*100:.1f}%" if v/tot*100 >= SMALL_PCT else "" for v in values]
+        unit = "가중 합" if wtd else "장면"
+        fig.add_trace(go.Pie(labels=labels, values=values, sort=False, direction="clockwise", rotation=0,
+                             marker=dict(colors=colors, line=dict(color="white", width=1.5)),
+                             text=text, textinfo="text", textposition="inside", insidetextorientation="horizontal",
+                             hovertemplate=f"%{{label}}<br>{unit} %{{value:,.{2 if wtd else 1}f}}<br>%{{percent:.1%}}<extra></extra>",
+                             name="분량 가중" if wtd else "균등", legendgroup="pie"), row=1, col=col)
+    fig.update_layout(**_base_layout(f"초점화자별 장면 비중 (장면 {len(scenes):,}개 · 회차 {scenes['회차'].nunique()}개)",
+                                     520, dict(t=90, b=40, l=20, r=20)),
+                      legend=dict(orientation="v", x=1.0, y=0.5, font=dict(size=12)))
+    _save_fig(fig, "초점화자01_원그래프.html", 520)
+
+    # 초점화자02·03 시퀀스 스트립 (색=인물) — 인물별 trace라 범례로 켜고 끌 수 있다
+    def plotly_strip(weighted, name, title):
+        widths = seq["장면가중치"].values if weighted else np.ones(len(seq))
+        lefts = np.concatenate([[0], np.cumsum(widths)[:-1]])
+        fig = go.Figure()
+        for ch in CHAR_COLS:
+            m = (seq["초점화자"] == ch).values
+            fig.add_trace(go.Bar(x=lefts[m] + widths[m]/2, y=np.ones(m.sum()), width=widths[m], name=ch,
+                                 marker=dict(color=CHAR_COLOR[ch], line=dict(width=0)),
+                                 customdata=_custom(seq[m]), hovertemplate=SEQ_HOVER))
+        fig.update_layout(**_base_layout(title, 360, dict(t=96, b=40, l=30, r=28)), barmode="overlay", bargap=0,
+                          xaxis=dict(showgrid=False, linecolor=GRID, range=[0, widths.sum()],
+                                     title=dict(text="회차 진행 (회차마다 폭 1)" if weighted else "장면 순서"),
+                                     rangeslider=dict(visible=True, thickness=0.12)),
+                          yaxis=dict(visible=False, range=[0, 1]),
+                          legend=dict(orientation="h", y=1.03, yanchor="bottom", x=0.5, xanchor="center"))
+        _save_fig(fig, name, 360)
+
+    plotly_strip(False, "초점화자02_시퀀스_균등.html", "장면 진행에 따른 초점화자 · 균등 (색=인물)")
+    plotly_strip(True,  "초점화자03_시퀀스_가중.html", "장면 진행에 따른 초점화자 · 분량 가중 (색=인물)")
+
+    # 초점화자04 장면(사건) 시퀀스 · 전체 (같은 이름=같은 색)
+    EVENT_HOVER = ("%{customdata[0]}화 %{customdata[1]}번째 장면<br>초점화자 %{customdata[2]}<br>"
+                   "%{customdata[3]}<br>사건: %{customdata[4]}<extra></extra>")
+    def _event_custom(df_):
+        return np.concatenate([_custom(df_), df_["장면사건"].map(_html.escape).values[:, None]], axis=1)
+
+    fig = go.Figure(go.Bar(x=np.arange(len(seq)) + 0.5, y=np.ones(len(seq)), width=1,
+                           marker=dict(color=seq["장면사건"].map(SCENE_CMAP).values, line=dict(width=0)),
+                           customdata=_event_custom(seq), hovertemplate=EVENT_HOVER, showlegend=False))
+    fig.update_layout(**_base_layout(f"장면(사건) 기준 시퀀스 · 전체 (같은 이름=같은 색, 사건 {len(SCENE_CMAP)}개)",
+                                     320, dict(t=64, b=40, l=30, r=28)), bargap=0,
+                      xaxis=dict(showgrid=False, linecolor=GRID, range=[0, len(seq)], title=dict(text="장면 순서"),
+                                 rangeslider=dict(visible=True, thickness=0.12)),
+                      yaxis=dict(visible=False, range=[0, 1]))
+    _save_fig(fig, "초점화자04_장면시퀀스_전체.html", 320)
+
+    # 초점화자05 장면(사건) 시퀀스 · 구간 분할 — 흰 세로선 = 회차 경계
+    fig = make_subplots(rows=len(SPLIT), cols=1, vertical_spacing=0.09,
+                        subplot_titles=[f"{a}–{b}화" for a, b in SPLIT])
+    for row, (a, b) in enumerate(SPLIT, start=1):
+        s = scenes[(scenes["회차"] >= a) & (scenes["회차"] <= b)].sort_values("전역순서").reset_index(drop=True)
+        fig.add_trace(go.Bar(x=np.arange(len(s)) + 0.5, y=np.ones(len(s)), width=1,
+                             marker=dict(color=s["장면사건"].map(SCENE_CMAP).values, line=dict(width=0)),
+                             customdata=_event_custom(s), hovertemplate=EVENT_HOVER, showlegend=False), row=row, col=1)
+        for x in s.groupby("회차").head(1).index[1:]:
+            fig.add_shape(type="line", x0=x, x1=x, y0=0, y1=1, line=dict(color="white", width=0.6),
+                          row=row, col=1)
+        fig.update_xaxes(range=[0, len(s)], showgrid=False, linecolor=GRID, row=row, col=1)
+        fig.update_yaxes(visible=False, range=[0, 1], row=row, col=1)
+    fig.update_xaxes(title_text="구간 내 장면 순서", row=len(SPLIT), col=1)
+    fig.update_annotations(xanchor="left", x=0, font=dict(size=13))
+    fig.update_layout(**_base_layout("장면(사건) 기준 시퀀스 · 구간 분할 (같은 이름=같은 색, 전 구간 공유)",
+                                     640, dict(t=80, b=50, l=30, r=28)), bargap=0)
+    _save_fig(fig, "초점화자05_장면시퀀스_분할.html", 640)
+
+    # 초점화자06 시기별 비중 (분량 가중) — 나비에·하인리는 범례를 눌러 켠다
+    fig = go.Figure()
+    labs = list(share_tbl.index)
+    for ch in CHAR_COLS:
+        fig.add_trace(go.Bar(x=labs, y=share_tbl[ch].values, name=ch, marker_color=CHAR_COLOR[ch],
+                             text=[f"{v:.1f}" for v in share_tbl[ch].values], textposition="outside",
+                             visible=True if ch in ("소비에슈", "라스타", "기타") else "legendonly",
+                             hovertemplate=f"%{{x}}<br>{ch} %{{y:.1f}}%<extra></extra>"))
+    fig.update_layout(**_base_layout("시기별 초점화자 비율 · 분량 가중 (나비에·하인리는 범례를 눌러 표시)", 480,
+                                     dict(t=80, b=54, l=64, r=28)), barmode="group",
+                      xaxis=dict(showgrid=False, linecolor=GRID),
+                      yaxis=dict(gridcolor=GRID, title=dict(text="초점화자 비율 (%)")),
+                      legend=dict(orientation="h", y=1.08, x=0))
+    _save_fig(fig, "초점화자06_시기별비중.html", 480)
+
+# ── 표 (HTML) ───────────────────────────────────────────────────
+TABLE_CSS = """:root{--ink:#0b0b0b;--sub:#52514e;--muted:#898781;--line:#e6e5df;--surface:#fcfcfb;--blue:#2a78d6;--green:#1baf7a;--red:#e34948}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f3ef;color:var(--ink);font-family:'Noto Sans CJK KR',system-ui,sans-serif;line-height:1.7}
+.wrap{max-width:1040px;margin:0 auto;padding:32px 24px 60px}
+h1{font-size:20px;margin:0 0 4px} .meta{color:var(--muted);font-size:12.5px;margin-bottom:20px}
+img{width:100%;border:1px solid var(--line);border-radius:10px;background:#fff}
+table{border-collapse:collapse;width:100%;margin:6px 0;font-size:14px;background:var(--surface)}
+th,td{border:1px solid var(--line);padding:7px 11px;text-align:left}
+th{background:#efeee9;font-weight:600}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+.barcell{width:290px} .bar{display:inline-block;height:12px;background:var(--blue);border-radius:3px}
+.cards{display:flex;flex-wrap:wrap;gap:12px;margin:6px 0}
+.card{flex:1;min-width:120px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card .k{font-size:12px;color:var(--muted)} .card .v{font-size:22px;font-weight:700;margin-top:3px}
+.two{display:flex;gap:20px;flex-wrap:wrap}.two>div{flex:1;min-width:280px}
+.small{font-size:13px;color:var(--sub)} h3{font-size:14px;color:var(--sub);margin:14px 0 6px}
+.tag{display:inline-block;background:var(--red);color:#fff;border-radius:5px;padding:1px 7px;font-size:12px}
+.tag.g{background:var(--green)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:baseline}
+"""
+E = _html.escape
+META = f"재혼 황후 초점화자 분석 · 장면 {len(scenes):,}개 · 회차 {scenes['회차'].nunique()}개"
+
+def _save_table(name, title, body):
+    page = (f"<!doctype html><html lang='ko'><head><meta charset='utf-8'>"
+            f"<meta name='viewport' content='width=device-width,initial-scale=1'><title>{E(title)}</title>"
+            f"<style>\n{TABLE_CSS}</style></head><body><div class='wrap'><h1>{E(title)}</h1>"
+            f"<div class='meta'>{E(META)}</div>{body}</div></body></html>")
+    path = os.path.join(TABLE_DIR, name)
+    with open(path, "w", encoding="utf-8") as f: f.write(page)
+    print("저장:", path)
+
+def _table(headers, rows, num_cols=()):
+    th = "".join(f"<th class='num'>{h}</th>" if i in num_cols else f"<th>{h}</th>" for i, h in enumerate(headers))   # 머리글은 호출하는 쪽에서 이스케이프
+    tr = "".join("<tr>" + "".join(f"<td class='num'>{v}</td>" if i in num_cols else f"<td>{v}</td>"
+                                  for i, v in enumerate(r)) + "</tr>" for r in rows)
+    return f"<table><thead><tr>{th}</tr></thead><tbody>{tr}</tbody></table>"
+
+dot = lambda col: f"<span class='dot' style='background:{col}'></span>"
+
+# 초점화자표01 요약
+cards = [("장면 수", f"{len(scenes):,}"), ("회차 수", f"{scenes['회차'].nunique()}"),
+         ("회차당 평균 장면", f"{len(scenes)/scenes['회차'].nunique():.2f}"), ("고유 사건 수", f"{len(SCENE_CMAP)}"),
+         ("원자료 검증", f"문제 {len(ISSUES)}건")]
+_save_table("초점화자표01_요약.html", "표 · 초점화자 분석 요약",
+            "<div class='cards'>" + "".join(f"<div class='card'><div class='k'>{E(k)}</div><div class='v'>{E(v)}</div></div>"
+                                            for k, v in cards) + "</div>"
+            "<p class='small'>분량 가중치 = 1 / (그 회차의 장면 수). 회차마다 합이 1이므로 가중 합계는 회차 수와 같다.</p>")
+
+# 초점화자표02 초점화자별 장면 수·비율
+cnt = scenes["초점화자"].value_counts().reindex(CHAR_COLS)
+wsum = scenes.groupby("초점화자")["장면가중치"].sum().reindex(CHAR_COLS)
+rows2 = [(dot(CHAR_COLOR[ch]) + E(ch), f"{int(cnt[ch]):,}", f"{cnt[ch]/cnt.sum()*100:.1f}%",
+          f"{wsum[ch]:.2f}", f"{wsum[ch]/wsum.sum()*100:.1f}%") for ch in CHAR_COLS]
+rows2.append(("<b>합계</b>", f"<b>{int(cnt.sum()):,}</b>", "<b>100.0%</b>", f"<b>{wsum.sum():.2f}</b>", "<b>100.0%</b>"))
+_save_table("초점화자표02_초점화자별_장면수.html", "표 · 초점화자별 장면 수와 비율",
+            _table(["초점화자", "장면 수", "비율(균등)", "가중 합", "비율(분량 가중)"], rows2, (1, 2, 3, 4)))
+
+# 초점화자표03 기타 세부인물
+ew_u = etc_long.groupby("인물")["몫"].sum()
+ew_w = (etc_long["몫"] * etc_long["장면가중치"]).groupby(etc_long["인물"]).sum()
+SUB_MIN = 5
+order = sorted(appear.index, key=lambda n: (-appear[n], n))
+shown = [n for n in order if appear[n] >= SUB_MIN]
+rows3 = [((dot(OTHER_COLOR[n]) if n in OTHER_COLOR else "") + E(n), int(appear[n]), f"{ew_u[n]:.1f}",
+          f"{ew_w[n]:.2f}", "따로 표시" if n in MAJOR_OTHERS else "기타(그 외)") for n in shown]
+rest = [n for n in order if appear[n] < SUB_MIN]
+rows3.append((f"그 외 {len(rest)}명(각 {SUB_MIN}회 미만)", int(appear[rest].sum()), f"{ew_u[rest].sum():.1f}",
+              f"{ew_w[rest].sum():.2f}", "기타(그 외)"))
+multi = etc_long[etc_long["몫"] < 1].drop_duplicates("전역순서")
+_save_table("초점화자표03_기타_세부인물.html", "표 · 기타 초점화자의 세부인물",
+            f"<p class='small'>등장 횟수는 장면마다 1회로 센다(원그래프 분리 기준 {OTHER_MIN}회). "
+            f"세부인물이 두 명인 장면 {len(multi)}개는 균등·가중 몫을 두 사람에게 1/2씩 나눴다. "
+            f"'기타'는 세부인물을 특정할 수 없는 장면이다.</p>"
+            + _table(["세부인물", "등장 횟수", "균등 몫", "가중 몫", "원그래프"], rows3, (1, 2, 3)))
+
+# 초점화자표04 시기별 비중 (분량 가중)
+rows4 = [(E(p),) + tuple(f"{share_tbl.loc[p, ch]:.1f}" for ch in CHAR_COLS) for p in share_tbl.index]
+_save_table("초점화자표04_시기별_비중.html", "표 · 서사 시기별 초점화자 비중(분량 가중, %)",
+            "<p class='small'>각 시기 안에서 장면 가중치(1/회차 장면수)를 초점화자별로 합해 비율로 나타냈다.</p>"
+            + _table(["시기"] + [f"{dot(CHAR_COLOR[ch])}{E(ch)}" for ch in CHAR_COLS], rows4, (1, 2, 3, 4, 5)))
